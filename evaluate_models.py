@@ -294,3 +294,58 @@ print(test_report_path)
 
 print("\nExisting models/placement_model.pkl was NOT modified.")
 print("Evaluation completed successfully.")
+
+
+# --------------------------------------------------
+# 8. Fair independent test comparison
+# --------------------------------------------------
+print("\n========== FAIR TEST COMPARISON ==========")
+
+test_comparison = []
+
+models_to_compare = ["Logistic Regression", "Random Forest"]
+
+for model_name in models_to_compare:
+    print(f"\nTesting {model_name}...")
+
+    comparison_model = pipelines[model_name]
+    comparison_model.fit(X_train, y_train)
+
+    predictions = comparison_model.predict(X_test)
+
+    test_comparison.append({
+        "Model": model_name,
+        "Accuracy (%)": round(
+            accuracy_score(y_test, predictions) * 100, 2
+        ),
+        "Balanced Accuracy (%)": round(
+            balanced_accuracy_score(y_test, predictions) * 100, 2
+        ),
+        "Precision Placed (%)": round(
+            precision_score(
+                y_test, predictions,
+                pos_label="Placed", zero_division=0
+            ) * 100, 2
+        ),
+        "Recall Placed (%)": round(
+            recall_score(
+                y_test, predictions,
+                pos_label="Placed", zero_division=0
+            ) * 100, 2
+        ),
+        "F1 Placed (%)": round(
+            f1_score(
+                y_test, predictions,
+                pos_label="Placed", zero_division=0
+            ) * 100, 2
+        ),
+    })
+
+comparison_df = pd.DataFrame(test_comparison)
+
+comparison_path = REPORT_DIR / "fair_test_comparison.csv"
+comparison_df.to_csv(comparison_path, index=False)
+
+print("\n", comparison_df.to_string(index=False))
+print(f"\nComparison saved to: {comparison_path}")
+print("\nThe deployed model file was not modified.")

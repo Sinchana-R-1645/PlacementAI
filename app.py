@@ -23,7 +23,16 @@ st.set_page_config(
 )
 
 BASE_DIR = Path(__file__).resolve().parent
+
+# Keep Random Forest as the default model.
 MODEL_PATH = BASE_DIR / "models" / "placement_model.pkl"
+
+# Temporary local testing: set to True to test Logistic Regression.
+TEST_LOGISTIC_MODEL = True
+
+if TEST_LOGISTIC_MODEL:
+    MODEL_PATH = BASE_DIR / "models" / "placement_model_logistic.pkl"
+
 PLACEMENT_DATA_PATH = BASE_DIR / "data" / "placement_dataset.csv"
 JOB_DATA_PATH = BASE_DIR / "data" / "job_roles.csv"
 
@@ -304,8 +313,12 @@ job_titles = sorted(
     if title.strip()
 )
 
+
 def get_grouped_feature_importance(model, input_columns):
-    """Return Random Forest importance grouped by original input feature."""
+    """
+    Group Random Forest feature importances or Logistic Regression
+    coefficient magnitudes by their original input features.
+    """
     try:
         if not hasattr(model, "named_steps"):
             return None
@@ -316,24 +329,29 @@ def get_grouped_feature_importance(model, input_columns):
         if preprocessor is None or classifier is None:
             return None
 
-        if not hasattr(classifier, "feature_importances_"):
+        transformed_names = preprocessor.get_feature_names_out()
+
+        # Random Forest: use built-in feature importances.
+        if hasattr(classifier, "feature_importances_"):
+            values = classifier.feature_importances_
+            explanation_type = "importance"
+
+        # Logistic Regression: use absolute coefficient magnitudes.
+        elif hasattr(classifier, "coef_"):
+            values = abs(classifier.coef_).mean(axis=0)
+            explanation_type = "coefficient"
+
+        else:
             return None
 
-        transformed_names = preprocessor.get_feature_names_out()
-        importances = classifier.feature_importances_
-
-        if len(transformed_names) != len(importances):
+        if len(transformed_names) != len(values):
             return None
 
         grouped = {column: 0.0 for column in input_columns}
 
-        for transformed_name, importance in zip(
-            transformed_names, importances
-        ):
-            # Remove the transformer prefix, such as "num__".
+        for transformed_name, value in zip(transformed_names, values):
             clean_name = transformed_name.split("__", 1)[-1]
 
-            # Group one-hot encoded columns under their original feature.
             matches = [
                 column
                 for column in input_columns
@@ -343,7 +361,7 @@ def get_grouped_feature_importance(model, input_columns):
 
             if matches:
                 original_column = max(matches, key=len)
-                grouped[original_column] += float(importance)
+                grouped[original_column] += float(value)
 
         result = pd.DataFrame(
             [
@@ -352,9 +370,16 @@ def get_grouped_feature_importance(model, input_columns):
             ]
         )
 
+        total = result["Importance"].sum()
+
+        if total > 0:
+            result["Importance"] = result["Importance"] / total
+
         result = result.sort_values(
             "Importance", ascending=False
         ).reset_index(drop=True)
+
+        result.attrs["explanation_type"] = explanation_type
 
         return result
 
@@ -1039,6 +1064,7 @@ elif page == "📊 Placement Prediction":
                     st.caption(str(error))
 
 
+    
     # ============================================================
     # PREDICTION EXPLAINABILITY
     # ============================================================
@@ -1051,16 +1077,36 @@ elif page == "📊 Placement Prediction":
         "the trained model relies on when making predictions."
     )
 
+    # Calculate feature importance or coefficient magnitudes
     importance_df = get_grouped_feature_importance(
         model, feature_columns
     )
 
     if importance_df is not None and not importance_df.empty:
+
+        explanation_type = importance_df.attrs.get(
+            "explanation_type", "importance"
+        )
+
         importance_df["Importance (%)"] = (
             importance_df["Importance"] * 100
         )
 
-        st.markdown("#### Overall Feature Importance")
+        if explanation_type == "coefficient":
+            st.markdown("#### Overall Feature Influence")
+            st.caption(
+                "This graph shows relative Logistic Regression "
+                "coefficient magnitudes grouped by input feature. "
+                "It does not show whether a feature increases or "
+                "decreases the placement prediction."
+            )
+        else:
+            st.markdown("#### Overall Feature Importance")
+            st.caption(
+                "Higher values indicate greater relative importance "
+                "in the Random Forest model. This does not mean a "
+                "feature causes placement or guarantees an outcome."
+            )
 
         chart_df = importance_df.set_index("Feature")[
             "Importance (%)"
@@ -1068,27 +1114,29 @@ elif page == "📊 Placement Prediction":
 
         st.bar_chart(chart_df.head(10))
 
-        st.caption(
-            "Higher values mean the model relied more on that feature "
-            "across its trees. This does not mean the feature causes "
-            "placement or guarantees a particular outcome."
-        )
-
         st.markdown("#### Top Factors Used by the Model")
 
-        top_features = importance_df.head(5)
+        for _, row in importance_df.head(5).iterrows():
+            label = (
+                "relative coefficient magnitude"
+                if explanation_type == "coefficient"
+                else "importance"
+            )
 
-        for _, row in top_features.iterrows():
             st.write(
                 f"- **{row['Feature'].replace('_', ' ').title()}**: "
-                f"{row['Importance (%)']:.2f}% importance"
+                f"{row['Importance (%)']:.2f}% {label}"
             )
 
     else:
         st.info(
-            "Feature importance is unavailable for the loaded model. "
+            "Feature explanation is unavailable for the loaded model. "
             "The prediction feature will continue to work normally."
         )
+
+    # ============================================================
+    # EXPLANATION OF THE LATEST PREDICTION
+    # ============================================================
 
     latest_explanation = st.session_state.get(
         "latest_placement_prediction"
@@ -1098,7 +1146,8 @@ elif page == "📊 Placement Prediction":
         st.markdown("#### Explanation of Your Latest Prediction")
 
         st.write(
-            f"The model predicted **{latest_explanation['prediction']}** "
+            f"The model predicted "
+            f"**{latest_explanation['prediction']}** "
             "using the details entered in the prediction form."
         )
 
@@ -1113,13 +1162,17 @@ elif page == "📊 Placement Prediction":
                 list(latest_explanation["input_data"].items()),
                 columns=["Input Feature", "Entered Value"],
             )
-            st.dataframe(details_df, use_container_width=True)
+
+            st.dataframe(
+                details_df,
+                use_container_width=True
+            )
 
         st.caption(
-            "The feature-importance chart explains overall model "
-            "behaviour; it does not calculate each feature's individual "
-            "contribution to this particular prediction. The confidence "
-            "score is not a guarantee of actual placement."
+            "The feature chart describes overall model behaviour; "
+            "it does not calculate each feature's individual "
+            "contribution to this prediction. The confidence score "
+            "is not a guarantee of actual placement."
         )
 
 
@@ -1882,18 +1935,84 @@ elif page == "🧩 Skill Gap Analysis":
                                 plan = get_plan(skill)
                                 old = old_by_skill.get(skill.casefold(), {})
 
+                                
+                                # Assign priority based on the selected role
+                                # and the importance of each missing skill.
+                                skill_lower = skill.strip().casefold()
+
+                                high_priority_skills = {
+                                    "python",
+                                    "sql",
+                                    "statistics",
+                                    "machine learning",
+                                    "data science",
+                                    "data wrangling",
+                                    "data structures",
+                                    "system design",
+                                    "ai architecture",
+                                    "deep learning",
+                                }
+
+                                priority = (
+                                    "High"
+                                    if skill_lower in high_priority_skills
+                                    else "Medium"
+                                )
+
+                                learning_stage = (
+                                    "Beginner"
+                                    if priority == "High"
+                                    else "Intermediate"
+                                )
+
+
+                                # Assign priority based on the selected role
+                                # and the importance of each missing skill.
+                                skill_lower = skill.strip().casefold()
+
+                                high_priority_skills = {
+                                    "python",
+                                    "sql",
+                                    "statistics",
+                                    "machine learning",
+                                    "data science",
+                                    "data wrangling",
+                                    "data structures",
+                                    "system design",
+                                    "ai architecture",
+                                    "deep learning",
+                                }
+
+                                priority = (
+                                    "High"
+                                    if skill_lower in high_priority_skills
+                                    else "Medium"
+                                )
+
+                                learning_stage = (
+                                    "Beginner"
+                                    if priority == "High"
+                                    else "Intermediate"
+                                )
+
                                 item = {
                                     "skill": skill,
-                                    "priority": "High" if index == 0 else "Medium",
-                                    "learning_stage": "Beginner" if index == 0 else "Intermediate",
+                                    "priority": priority,
+                                    "learning_stage": learning_stage,
                                     "estimated_hours": plan["hours"],
                                     "status": old.get("status", "Not Started"),
                                     "resource_url": plan["url"],
-                                    "project_idea": plan["project"][-1] if plan.get("project") else f"Build a small project using {skill}.",
+                                    "project_idea": (
+                                        plan["project"][-1]
+                                        if plan.get("project")
+                                        else f"Build a small project using {skill}."
+                                    ),
                                     "lessons": plan["lessons"],
                                     "quiz": plan["quiz"],
                                     "project_steps": plan["project"],
-                                    "completed_lessons": old.get("completed_lessons", []),
+                                    "completed_lessons": old.get(
+                                        "completed_lessons", []
+                                    ),
                                     "quiz_score": old.get("quiz_score"),
                                     "quiz_passed": old.get("quiz_passed", False),
                                 }
@@ -2305,21 +2424,45 @@ elif page == "🌐 Live Job Vacancies":
     # Do not match single-letter "c": it creates false positives.
     # ------------------------------------------------------------
 
+
     SKILL_ALIASES = {
         "python": [r"\bpython\b"],
         "java": [r"\bjava\b"],
         "sql": [r"\bsql\b"],
+
+        "c programming": [
+            r"\bc programming\b",
+            r"\bc language\b",
+            r"\bprogramming in c\b",
+        ],
+
         "data structures": [
-            r"\bdata structures\b",
-            r"\bdata structure and algorithms\b",
+            r"\bdata structures?\b",
+            r"\bdata structures? and algorithms\b",
             r"\bdsa\b",
         ],
+
         "data analytics": [
             r"\bdata analytics\b",
             r"\bdata analysis\b",
             r"\bdata analyst\b",
             r"\bdata analytics tools\b",
         ],
+
+        "data visualization": [
+            r"\bdata visualization\b",
+            r"\bdata visualisation\b",
+            r"\bdata visualization tools\b",
+            r"\bdata viz\b",
+        ],
+
+        "statistics": [
+            r"\bstatistics\b",
+            r"\bstatistical analysis\b",
+            r"\bdescriptive statistics\b",
+            r"\binferential statistics\b",
+        ],
+
         "cloud computing": [
             r"\bcloud computing\b",
             r"\bcloud services\b",
@@ -2327,16 +2470,49 @@ elif page == "🌐 Live Job Vacancies":
             r"\bazure\b",
             r"\bgcp\b",
             r"\bgoogle cloud\b",
+            r"\bamazon web services\b",
         ],
+
+        "aws": [
+            r"\baws\b",
+            r"\bamazon web services\b",
+        ],
+
+        "azure": [
+            r"\bazure\b",
+            r"\bmicrosoft azure\b",
+        ],
+
         "machine learning": [
             r"\bmachine learning\b",
             r"\bml\b",
         ],
+
+        "deep learning": [
+            r"\bdeep learning\b",
+            r"\bdl\b",
+        ],
+
+        "r": [
+            r"\br programming\b",
+            r"\blanguage r\b",
+        ],
+
+        "hadoop": [r"\bhadoop\b"],
+        "spark": [r"\bspark\b", r"\bapache spark\b"],
+
+        "data wrangling": [
+            r"\bdata wrangling\b",
+            r"\bdata cleaning\b",
+            r"\bdata preprocessing\b",
+        ],
+
         "rest api": [
             r"\brest api\b",
             r"\brestful api\b",
             r"\brestful services\b",
         ],
+
         "html": [r"\bhtml5?\b"],
         "css": [r"\bcss3?\b"],
         "javascript": [r"\bjavascript\b"],
@@ -2346,14 +2522,21 @@ elif page == "🌐 Live Job Vacancies":
         "django": [r"\bdjango\b"],
         "flask": [r"\bflask\b"],
         "spring boot": [r"\bspring boot\b"],
+
         "c++": [r"\bc\+\+\b", r"\bcplusplus\b"],
         "c#": [r"\bc#\b", r"\bcsharp\b"],
-        "golang": [r"\bgolang\b", r"\bgo language\b"],
+
+        "golang": [
+            r"\bgolang\b",
+            r"\bgo language\b",
+        ],
+
         "testing": [
             r"\bsoftware testing\b",
             r"\btest automation\b",
             r"\btesting\b",
         ],
+
         "database management": [
             r"\bdatabase management\b",
             r"\bdatabase design\b",
@@ -2362,17 +2545,34 @@ elif page == "🌐 Live Job Vacancies":
             r"\bpostgresql\b",
             r"\bsql server\b",
         ],
+
         "data science": [r"\bdata science\b"],
         "power bi": [r"\bpower bi\b"],
         "excel": [r"\bexcel\b", r"\bmicrosoft excel\b"],
-        "communication": [r"\bcommunication skills\b"],
+
+        "communication": [
+            r"\bcommunication\b",
+            r"\bcommunication skills\b",
+        ],
+
         "git": [r"\bgit\b", r"\bgithub\b"],
         "docker": [r"\bdocker\b"],
         "kubernetes": [r"\bkubernetes\b"],
+
         "cybersecurity": [
             r"\bcybersecurity\b",
             r"\binformation security\b",
         ],
+
+        "system design": [r"\bsystem design\b"],
+        "ai architecture": [r"\bai architecture\b"],
+
+        "model deployment": [
+            r"\bmodel deployment\b",
+            r"\bml deployment\b",
+        ],
+
+        "scalability": [r"\bscalability\b"],
     }
 
     def find_skill_matches(text, skills):
@@ -2381,13 +2581,14 @@ elif page == "🌐 Live Job Vacancies":
 
         for skill in skills:
             skill_name = normalized_text(skill)
+
             if not skill_name:
                 continue
 
             patterns = SKILL_ALIASES.get(skill_name)
 
             if patterns is None:
-                # Never use substring matching for a skill.
+                # Use whole-word matching for unknown skills.
                 patterns = [
                     r"(?<!\w)" + re.escape(skill_name) + r"(?!\w)"
                 ]
@@ -2398,17 +2599,18 @@ elif page == "🌐 Live Job Vacancies":
         return matched
 
     def detected_technologies(text):
+        normalized = normalized_text(text)
         found = []
 
-        for skill_name in SKILL_ALIASES:
-            patterns = SKILL_ALIASES[skill_name]
+        for skill_name, patterns in SKILL_ALIASES.items():
             if any(
-                re.search(pattern, normalized_text(text))
+                re.search(pattern, normalized)
                 for pattern in patterns
             ):
                 found.append(skill_name)
 
         return found
+
 
     # ------------------------------------------------------------
     # 3. EXPERIENCE CLASSIFICATION

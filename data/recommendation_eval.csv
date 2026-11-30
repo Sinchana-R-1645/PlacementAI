@@ -1,0 +1,6 @@
+profile_id,student_skills,relevant_job_titles,review_notes
+P1,"Python, Java, SQL, Data Structures","Entry Level Developer; Software Engineer; Entry Level Programmer; Computer Programmer","Software roles checked against the listed programming skills"
+P2,"Python, Machine Learning, Deep Learning, Data Science","Artificial Intelligence / Machine Learning Engineer; Machine Learning Engineer; Principle Engineer in Artificial Intelligence; Principle Engineer in Machine Learning; Machine learning Architect; Artificial Intelligence Researcher","AI and ML roles; review seniority requirements before treating every role as suitable"
+P3,"HTML, CSS, JavaScript, React, Git","Front End Developer; Front End Web Developer; Junior Front End Developer; Entry Level Web Developer; React Developer","Frontend roles whose listed skills match the profile"
+P4,"AWS, Docker, Kubernetes, Linux, Terraform","DevOps Engineer; Kubernetes Engineer; AWS DevOps Engineer; Kubernetes Operations Engineer","DevOps roles whose listed skills overlap the profile"
+P5,"SQL, Data Analysis, Excel, Power BI","Data Analyst; Data Analysts; Programmer Analyst; Computer Systems Analyst","Analytics-related roles; review role requirements and seniority"
