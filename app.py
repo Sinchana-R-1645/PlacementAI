@@ -3631,84 +3631,480 @@ elif page == "🌐 Live Job Vacancies":
                         )
 
 
+
 # ============================================================
 # CLOUD STORAGE
 # ============================================================
 
 elif page == "☁️ Cloud Storage":
 
-    st.header("☁️ Cloud Storage")
-    st.write(
-        "View your saved profile and prediction/analysis history."
+    import json
+    from datetime import datetime
+
+    st.markdown(
+        """
+        <div class="hero">
+            <div class="eyebrow">YOUR PERSONAL WORKSPACE</div>
+            <h1>☁️ Cloud Storage</h1>
+            <p>
+                Access your saved profile, placement predictions,
+                and career analysis history in one place.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
+
+    st.markdown("")
 
     tab_profile, tab_history = st.tabs(
         [
             "👤 Saved Profile",
-            "📚 Prediction & Analysis History",
+            "📊 Prediction & Analysis History",
         ]
     )
 
+    # ========================================================
     # SAVED PROFILE
+    # ========================================================
+
     with tab_profile:
+
+        st.subheader("👤 Your Saved Profile")
+        st.caption(
+            "Review the student information saved to your cloud account."
+        )
+
         try:
             profile = get_student_profile()
 
             if profile:
-                st.write("**Full name:**", profile.get("full_name", ""))
-                st.write("**Course:**", profile.get("course", ""))
-                st.write(
-                    "**Graduation year:**",
-                    profile.get("graduation_year", ""),
+
+                # Profile overview card.
+                st.markdown(
+                    """
+                    <div class="feature-card">
+                        <div class="feature-icon">🎓</div>
+                        <div class="feature-title">
+                            Student Information
+                        </div>
+                        <div class="feature-description">
+                            Your saved academic and career details.
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
                 )
-                st.write("**Skills:**", profile.get("skills", ""))
-                st.write(
-                    "**Experience level:**",
-                    profile.get("experience_level") or "Not specified",
-                )
-                st.write(
-                    "**Work experience:** "
-                    f"{profile.get('work_experience_years', 0)} years"
-                )
-                st.write(
-                    "**Internship experience:** "
-                    f"{profile.get('internship_experience_months', 0)} months"
-                )
-                st.write(
-                    "**Project experience:** "
-                    f"{profile.get('project_experience') or 'Not specified'}"
-                )
+
+                st.markdown("")
+
+                col1, col2 = st.columns(2)
+
+                with col1:
+                    with st.container(border=True):
+                        st.markdown("#### 👤 Personal Details")
+
+                        st.markdown("**Full name**")
+                        st.write(
+                            profile.get("full_name") or "Not specified"
+                        )
+
+                        st.markdown("**Course**")
+                        st.write(
+                            profile.get("course") or "Not specified"
+                        )
+
+                        st.markdown("**Graduation year**")
+                        st.write(
+                            profile.get("graduation_year")
+                            or "Not specified"
+                        )
+
+                with col2:
+                    with st.container(border=True):
+                        st.markdown("#### 💼 Experience")
+
+                        st.markdown("**Experience level**")
+                        st.write(
+                            profile.get("experience_level")
+                            or "Not specified"
+                        )
+
+                        st.markdown("**Work experience**")
+                        st.write(
+                            f"{profile.get('work_experience_years') or 0} years"
+                        )
+
+                        st.markdown("**Internship experience**")
+                        st.write(
+                            f"{profile.get('internship_experience_months') or 0} months"
+                        )
+
+                with st.container(border=True):
+                    st.markdown("#### 🧠 Skills & Projects")
+
+                    st.markdown("**Skills**")
+                    skills = profile.get("skills")
+
+                    if skills:
+                        if isinstance(skills, (list, tuple, set)):
+                            st.write(
+                                " · ".join(str(skill) for skill in skills)
+                            )
+                        else:
+                            st.write(str(skills))
+                    else:
+                        st.write("No skills added yet.")
+
+                    st.markdown("**Project experience**")
+                    st.write(
+                        profile.get("project_experience")
+                        or "Not specified"
+                    )
+
             else:
-                st.info("No profile saved yet.")
+                st.info(
+                    "No saved profile was found. "
+                    "Complete your Student Profile to get started."
+                )
 
         except Exception as error:
             st.error("Could not load your saved profile.")
             st.caption(str(error))
 
+    # ========================================================
     # PREDICTION AND ANALYSIS HISTORY
+    # ========================================================
+
     with tab_history:
-        if st.button("🔄 Refresh Cloud History"):
-            st.rerun()
+
+        st.subheader("📊 Your Activity History")
+        st.caption(
+            "Review previous predictions and analyses saved to the cloud."
+        )
+
+        refresh_col, _ = st.columns([1, 3])
+
+        with refresh_col:
+            if st.button(
+                "🔄 Refresh History",
+                key="refresh_cloud_history",
+                use_container_width=True,
+            ):
+                st.rerun()
 
         try:
-            response = cloud_select("placementai_prediction_history")
+            response = cloud_select(
+                "placementai_prediction_history"
+            )
+
             history = response.data or []
 
-            if not history:
-                st.info("No saved predictions or analyses yet.")
+            # ------------------------------------------------
+            # HISTORY SUMMARY
+            # ------------------------------------------------
+
+            total_records = len(history)
+            placed_count = 0
+            not_placed_count = 0
 
             for record in history:
-                action = str(record.get("action", "Saved record"))
-                result = str(record.get("prediction", ""))
-                created_at = str(record.get("created_at", ""))
+                result_text = str(
+                    record.get("prediction", "")
+                ).strip().casefold()
 
-                with st.expander(
-                    f"{action.replace('_', ' ').title()} "
-                    f"— {result} — {created_at}"
+                if result_text == "placed":
+                    placed_count += 1
+                elif result_text in (
+                    "notplaced",
+                    "not placed",
+                    "not_placed",
                 ):
-                    render_saved_details(
-                        record.get("input_data", {})
+                    not_placed_count += 1
+
+            metric1, metric2, metric3 = st.columns(3)
+
+            with metric1:
+                st.metric(
+                    "Total Records",
+                    total_records,
+                    help="Total saved prediction and analysis records.",
+                )
+
+            with metric2:
+                st.metric(
+                    "Predicted Placed",
+                    placed_count,
+                    help="Records whose saved result is Placed.",
+                )
+
+            with metric3:
+                st.metric(
+                    "Predicted Not Placed",
+                    not_placed_count,
+                    help="Records whose saved result is NotPlaced.",
+                )
+
+            st.markdown("---")
+
+            if not history:
+
+                st.info(
+                    "Your cloud history is empty. "
+                    "Your saved predictions and analyses will appear here."
+                )
+
+            else:
+
+                # Most recent records first, when timestamps are available.
+                history = sorted(
+                    history,
+                    key=lambda item: str(
+                        item.get("created_at", "")
+                    ),
+                    reverse=True,
+                )
+
+                for index, record in enumerate(history):
+
+                    action = str(
+                        record.get("action", "Saved record")
                     )
+
+                    result = str(
+                        record.get("prediction") or "Result unavailable"
+                    )
+
+                    created_at = record.get("created_at", "")
+
+                    # Format the activity name.
+                    action_label = action.replace(
+                        "_", " "
+                    ).replace("-", " ").title()
+
+                    # Format the saved date.
+                    formatted_date = str(
+                        created_at or "Date unavailable"
+                    )
+
+                    if created_at:
+                        try:
+                            parsed_date = datetime.fromisoformat(
+                                str(created_at).replace(
+                                    "Z", "+00:00"
+                                )
+                            )
+
+                            formatted_date = parsed_date.strftime(
+                                "%d %b %Y, %I:%M %p"
+                            )
+                        except (ValueError, TypeError):
+                            pass
+
+                    result_normalized = result.strip().casefold()
+
+                    if result_normalized == "placed":
+                        status_icon = "✅"
+                        status_label = "Placed"
+                    elif result_normalized in (
+                        "notplaced",
+                        "not placed",
+                        "not_placed",
+                    ):
+                        status_icon = "📘"
+                        status_label = "Not Placed"
+                    else:
+                        status_icon = "📋"
+                        status_label = result
+
+                    # Read saved inputs without displaying raw JSON.
+                    input_data = record.get("input_data", {})
+
+                    if isinstance(input_data, str):
+                        try:
+                            input_data = json.loads(input_data)
+                        except (json.JSONDecodeError, TypeError):
+                            input_data = {}
+
+                    if not isinstance(input_data, dict):
+                        input_data = {}
+
+                    # Confidence can be stored separately or inside
+                    # the saved input data, depending on the record.
+                    confidence = None
+
+                    for confidence_key in (
+                        "confidence",
+                        "confidence_score",
+                        "probability",
+                    ):
+                        confidence_value = record.get(
+                            confidence_key
+                        )
+
+                        if confidence_value is None:
+                            confidence_value = input_data.get(
+                                confidence_key
+                            )
+
+                        if confidence_value is not None:
+                            try:
+                                confidence = float(confidence_value)
+                                break
+                            except (ValueError, TypeError):
+                                pass
+
+                    with st.container(border=True):
+
+                        # Record heading.
+                        heading_col, date_col = st.columns(
+                            [2, 1]
+                        )
+
+                        with heading_col:
+                            st.markdown(
+                                f"#### {status_icon} {action_label}"
+                            )
+
+                            st.caption(
+                                f"Result: {status_label}"
+                            )
+
+                        with date_col:
+                            st.caption("SAVED ON")
+                            st.write(formatted_date)
+
+                        # Confidence display.
+                        if confidence is not None:
+                            # Convert a probability fraction to percent.
+                            if 0 <= confidence <= 1:
+                                confidence_percent = confidence * 100
+                            else:
+                                confidence_percent = confidence
+
+                            if 0 <= confidence_percent <= 100:
+                                st.markdown(
+                                    "**Prediction confidence**"
+                                )
+
+                                st.progress(
+                                    int(round(confidence_percent)),
+                                    text=(
+                                        f"{confidence_percent:.1f}%"
+                                    ),
+                                )
+                            else:
+                                st.caption(
+                                    f"Saved confidence: {confidence:g}"
+                                )
+
+                        # Expandable, readable saved inputs.
+                        with st.expander(
+                            "🔎 View Saved Details",
+                            expanded=False,
+                        ):
+
+                            if input_data:
+
+                                st.markdown(
+                                    "##### 📋 Input Details"
+                                )
+
+                                # Show known student inputs as
+                                # readable metric cards.
+                                input_columns = st.columns(3)
+
+                                for field_index, (
+                                    field_name,
+                                    field_value,
+                                ) in enumerate(input_data.items()):
+
+                                    if str(field_name).casefold() in (
+                                        "confidence",
+                                        "confidence_score",
+                                        "probability",
+                                    ):
+                                        continue
+
+                                    column = input_columns[
+                                        field_index % 3
+                                    ]
+
+                                    readable_name = str(
+                                        field_name
+                                    ).replace("_", " ").replace(
+                                        "/", " / "
+                                    )
+
+                                    if isinstance(
+                                        field_value,
+                                        (dict, list, tuple),
+                                    ):
+                                        display_value = json.dumps(
+                                            field_value,
+                                            ensure_ascii=False,
+                                        )
+                                    elif field_value is None:
+                                        display_value = "Not specified"
+                                    else:
+                                        display_value = str(
+                                            field_value
+                                        )
+
+                                    with column:
+                                        st.markdown(
+                                            f"**{readable_name}**"
+                                        )
+                                        st.write(display_value)
+
+                            else:
+                                st.info(
+                                    "No input details were saved "
+                                    "for this record."
+                                )
+
+                            # Show any additional saved metadata
+                            # without rendering raw JSON code.
+                            extra_fields = {
+                                key: value
+                                for key, value in record.items()
+                                if key not in (
+                                    "action",
+                                    "prediction",
+                                    "created_at",
+                                    "input_data",
+                                    "confidence",
+                                    "confidence_score",
+                                    "probability",
+                                )
+                                and value is not None
+                            }
+
+                            if extra_fields:
+                                st.markdown("---")
+                                st.markdown("##### Additional Details")
+
+                                for key, value in extra_fields.items():
+                                    readable_key = str(
+                                        key
+                                    ).replace("_", " ").title()
+
+                                    if isinstance(
+                                        value,
+                                        (dict, list, tuple),
+                                    ):
+                                        display_value = json.dumps(
+                                            value,
+                                            ensure_ascii=False,
+                                        )
+                                    else:
+                                        display_value = str(value)
+
+                                    st.markdown(
+                                        f"**{readable_key}:** "
+                                        f"{display_value}"
+                                    )
+
 
         except Exception as error:
             st.error("Could not load cloud history.")
