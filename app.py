@@ -530,11 +530,35 @@ def render_saved_details(details):
             st.write(f"**{label}:** {value}")
 
 
+
 # ============================================================
 # SIDEBAR NAVIGATION
 # ============================================================
 
+workspace_pages = [
+    "🏠 Dashboard",
+    "👤 Student Profile",
+    "📊 Placement Prediction",
+    "💼 Job Role Recommendations",
+    "🧩 Skill Gap Analysis",
+    "🌐 Live Job Vacancies",
+    "☁️ Cloud Storage",
+]
+
+# Handle navigation requests from dashboard cards BEFORE
+# creating the sidebar radio widget.
+if "navigation_target" in st.session_state:
+    requested_page = st.session_state.pop("navigation_target")
+
+    if requested_page in workspace_pages:
+        st.session_state["workspace_navigation"] = requested_page
+
+# Set the default page.
+if "workspace_navigation" not in st.session_state:
+    st.session_state["workspace_navigation"] = "🏠 Dashboard"
+
 with st.sidebar:
+
     st.markdown(
         """
         <div style="padding: 22px 0 18px 0;">
@@ -554,23 +578,21 @@ with st.sidebar:
 
     page = st.radio(
         "Navigate",
-        [
-            "🏠 Dashboard",
-            "👤 Student Profile",
-            "📊 Placement Prediction",
-            "💼 Job Role Recommendations",
-            "🧩 Skill Gap Analysis",
-             "🌐 Live Job Vacancies",
-            "☁️ Cloud Storage",
-        ],
+        workspace_pages,
+        key="workspace_navigation",
         label_visibility="collapsed",
     )
 
     st.divider()
+
     st.markdown("### SIGNED-IN STUDENT")
     st.write(student_email or "Student")
 
-    if st.button("🚪 Log Out", use_container_width=True):
+    if st.button(
+        "🚪 Log Out",
+        key="sidebar_logout",
+        use_container_width=True,
+    ):
         try:
             supabase.auth.sign_out()
         except Exception:
@@ -581,11 +603,12 @@ with st.sidebar:
             "student_email",
             "access_token",
             "refresh_token",
+            "navigation_target",
+            "workspace_navigation",
         ):
             st.session_state.pop(key, None)
 
         st.rerun()
-
 
 
 # ============================================================
@@ -608,56 +631,61 @@ if page == "🏠 Dashboard":
         unsafe_allow_html=True,
     )
 
-    # All 7 workspace sections
+    # Six workspace feature cards.
+    # Career Overview has been removed.
     dashboard_cards = [
         (
             "👤",
             "Student Profile",
             "Manage your academic details, skills, and experience.",
+            "👤 Student Profile",
         ),
         (
             "📊",
             "Placement Prediction",
             "Estimate placement readiness from your profile.",
+            "📊 Placement Prediction",
         ),
         (
             "💼",
             "Job Role Recommendations",
             "Explore suitable job roles, required skills, and certifications.",
+            "💼 Job Role Recommendations",
         ),
         (
             "🧩",
             "Skill Gap Analysis",
             "Identify missing skills and follow your learning roadmap.",
+            "🧩 Skill Gap Analysis",
         ),
         (
             "🌐",
             "Live Job Vacancies",
             "Explore job listings and compare them with your skills.",
+            "🌐 Live Job Vacancies",
         ),
         (
             "☁️",
             "Cloud Storage",
             "Access your saved student information and history.",
-        ),
-        (
-            "📈",
-            "Career Overview",
-            "Review your placement readiness and career progress.",
+            "☁️ Cloud Storage",
         ),
     ]
 
-    # Display 3 cards per row
+    # Display three cards per row.
     for start in range(0, len(dashboard_cards), 3):
+
         card_columns = st.columns(3)
 
         for column, card in zip(
             card_columns,
             dashboard_cards[start:start + 3],
         ):
-            icon, title, description = card
+
+            icon, title, description, target_page = card
 
             with column:
+
                 st.markdown(
                     f"""
                     <div class="feature-card">
@@ -671,13 +699,25 @@ if page == "🏠 Dashboard":
                     unsafe_allow_html=True,
                 )
 
-    # Student profile overview
+                if st.button(
+                    f"Open {title}",
+                    key=f"dashboard_open_{target_page}",
+                    use_container_width=True,
+                ):
+                    st.session_state["navigation_target"] = target_page
+                    st.rerun()
+
+    # --------------------------------------------------------
+    # STUDENT PROFILE OVERVIEW
+    # --------------------------------------------------------
+
     try:
         profile = get_student_profile()
 
         st.markdown("### Your profile")
 
         if profile:
+
             col1, col2, col3 = st.columns(3)
 
             col1.metric(
@@ -692,8 +732,13 @@ if page == "🏠 Dashboard":
 
             col3.metric(
                 "Skills listed",
-                len(normalize_skills(profile.get("skills", ""))),
+                len(
+                    normalize_skills(
+                        profile.get("skills", "")
+                    )
+                ),
             )
+
         else:
             st.info(
                 "Complete your Student Profile to personalize your experience."
@@ -702,6 +747,7 @@ if page == "🏠 Dashboard":
     except Exception as error:
         st.warning("Could not load your profile.")
         st.caption(str(error))
+
 
 
 
@@ -1176,6 +1222,8 @@ elif page == "📊 Placement Prediction":
         )
 
 
+
+
 # ============================================================
 # JOB ROLE RECOMMENDATIONS
 # ============================================================
@@ -1189,30 +1237,117 @@ elif page == "💼 Job Role Recommendations":
         "and suggested certifications."
     )
 
+    import re
+
     # --------------------------------------------------------
     # SKILL NORMALIZATION
     # --------------------------------------------------------
-    def normalize_recommendation_skill(skill):
-        """Normalize common alternative names for the same skill."""
+    SKILL_ALIASES = {
+        "python": [
+            "python3",
+            "python programming",
+            "python developer",
+            "python development",
+        ],
+        "cloud computing": [
+            "cloud",
+            "cloud technology",
+            "cloud technologies",
+            "cloud services",
+            "cloud platform",
+            "cloud platforms",
+            "aws",
+            "amazon web services",
+            "azure",
+            "microsoft azure",
+            "gcp",
+            "google cloud",
+        ],
+        "data analytics": [
+            "data analysis",
+            "data analyst",
+            "analytics",
+            "data visualization",
+            "business analytics",
+            "business intelligence",
+        ],
+        "data structures": [
+            "data structure",
+            "data structures and algorithms",
+            "data structure and algorithms",
+            "dsa",
+            "algorithms",
+        ],
+        "java": [
+            "java programming",
+            "core java",
+            "java development",
+        ],
+        "sql": [
+            "structured query language",
+            "mysql",
+            "postgresql",
+            "postgres",
+            "sql server",
+        ],
+        "dbms": [
+            "database management system",
+            "database management systems",
+            "database management",
+            "relational database",
+            "relational databases",
+        ],
+        "c programming": [
+            "c language",
+            "programming in c",
+            "c programming language",
+        ],
+        "c++": [
+            "cpp",
+            "cplusplus",
+            "c plus plus",
+        ],
+        "javascript": [
+            "java script",
+            "js",
+        ],
+        "react": [
+            "reactjs",
+            "react.js",
+        ],
+        "node.js": [
+            "nodejs",
+            "node js",
+        ],
+        "machine learning": [
+            "ml",
+            "machine-learning",
+        ],
+        "artificial intelligence": [
+            "ai",
+        ],
+        "scikit-learn": [
+            "scikit learn",
+            "sklearn",
+        ],
+    }
 
-        skill = str(skill).strip().casefold()
+    # Build alias-to-canonical-skill lookup.
+    skill_alias_lookup = {}
+
+    for canonical, aliases in SKILL_ALIASES.items():
+        skill_alias_lookup[canonical] = canonical
+
+        for alias in aliases:
+            skill_alias_lookup[alias] = canonical
+
+    def normalize_recommendation_skill(skill):
+        """Normalize common alternative names for a skill."""
+
+        skill = str(skill or "").strip().casefold()
         skill = re.sub(r"\s+", " ", skill)
 
-        skill_aliases = {
-            "gcp": "google cloud",
-            "google cloud platform": "google cloud",
-            "amazon web services": "aws",
-            "amazon aws": "aws",
-            "js": "javascript",
-            "structured query language": "sql",
-            "k8s": "kubernetes",
-            "ci cd": "ci/cd",
-            "ci-cd": "ci/cd",
-            "machine-learning": "machine learning",
-            "deep-learning": "deep learning",
-        }
-
-        return skill_aliases.get(skill, skill)
+        return skill_alias_lookup.get(skill, skill)
 
     # --------------------------------------------------------
     # AUTOMATIC JOB ROLE RANKING
@@ -1222,17 +1357,31 @@ elif page == "💼 Job Role Recommendations":
     except Exception:
         student_profile = {}
 
-    saved_skills_text = (
-        student_profile.get("skills", "")
-        if isinstance(student_profile, dict)
-        else ""
+    if not isinstance(student_profile, dict):
+        student_profile = {}
+
+    saved_skills_value = (
+        student_profile.get("skills")
+        or student_profile.get("technical_skills")
+        or student_profile.get("student_skills")
+        or ""
     )
 
-    student_skills = [
-        skill.strip()
-        for skill in re.split(r"[,;\n]", str(saved_skills_text))
-        if skill.strip()
-    ]
+    if isinstance(saved_skills_value, (list, tuple, set)):
+        student_skills = [
+            str(skill).strip()
+            for skill in saved_skills_value
+            if str(skill).strip()
+        ]
+    else:
+        student_skills = [
+            skill.strip()
+            for skill in re.split(
+                r"[,;\n]",
+                str(saved_skills_value),
+            )
+            if skill.strip()
+        ]
 
     if student_skills:
 
@@ -1248,7 +1397,7 @@ elif page == "💼 Job Role Recommendations":
 
             title = str(role.get("Job Title", "")).strip()
 
-            if not title:
+            if not title or title.casefold() == "nan":
                 continue
 
             raw_skills = role.get("Skills", "")
@@ -1258,14 +1407,17 @@ elif page == "💼 Job Role Recommendations":
             else:
                 required = [
                     skill.strip()
-                    for skill in str(raw_skills).split(",")
+                    for skill in re.split(
+                        r"[,;\n]",
+                        str(raw_skills),
+                    )
                     if skill.strip()
                 ]
 
             if not required:
                 continue
 
-            # Normalize required skills consistently.
+            # Normalize required skills.
             normalized_required = {
                 normalize_recommendation_skill(skill)
                 for skill in required
@@ -1275,22 +1427,24 @@ elif page == "💼 Job Role Recommendations":
             if not normalized_required:
                 continue
 
-            # Keep original skill names for display.
+            # Find matched and missing skills.
+            matched_normalized = (
+                normalized_required & student_skill_set
+            )
+
             matched_skills = [
-                skill for skill in required
+                skill
+                for skill in required
                 if normalize_recommendation_skill(skill)
                 in student_skill_set
             ]
 
             missing_skills = [
-                skill for skill in required
+                skill
+                for skill in required
                 if normalize_recommendation_skill(skill)
                 not in student_skill_set
             ]
-
-            matched_normalized = (
-                normalized_required & student_skill_set
-            )
 
             match_percentage = (
                 100 * len(matched_normalized)
@@ -1299,14 +1453,16 @@ elif page == "💼 Job Role Recommendations":
 
             ranked_roles.append({
                 "title": title,
-                "matched": matched_skills,
-                "missing": missing_skills,
+                "matched": list(dict.fromkeys(matched_skills)),
+                "missing": list(dict.fromkeys(missing_skills)),
                 "percentage": match_percentage,
                 "matched_count": len(matched_normalized),
                 "skill_set": normalized_required,
             })
 
-        # Rank by skill coverage, matched skill count, then title.
+        # ----------------------------------------------------
+        # RANK ROLES
+        # ----------------------------------------------------
         ranked_roles.sort(
             key=lambda role: (
                 role["percentage"],
@@ -1317,7 +1473,7 @@ elif page == "💼 Job Role Recommendations":
         )
 
         # ----------------------------------------------------
-        # REMOVE IDENTICAL AND NEAR-DUPLICATE SKILL SETS
+        # REMOVE DUPLICATE / NEAR-DUPLICATE SKILL SETS
         # ----------------------------------------------------
         filtered_roles = []
         similarity_threshold = 0.80
@@ -1335,7 +1491,6 @@ elif page == "💼 Job Role Recommendations":
                 if not union_skills:
                     continue
 
-                # Jaccard similarity between required skill sets.
                 similarity = (
                     len(current_skills & selected_skills)
                     / len(union_skills)
@@ -1345,8 +1500,6 @@ elif page == "💼 Job Role Recommendations":
                     is_similar = True
                     break
 
-            # Keep the higher-ranked role when two roles
-            # have identical or highly similar skill sets.
             if not is_similar:
                 filtered_roles.append(role)
 
@@ -1367,7 +1520,8 @@ elif page == "💼 Job Role Recommendations":
         if ranked_roles:
 
             for index, role in enumerate(
-                ranked_roles[:5], start=1
+                ranked_roles[:5],
+                start=1,
             ):
 
                 st.markdown(
@@ -1375,7 +1529,10 @@ elif page == "💼 Job Role Recommendations":
                 )
 
                 st.progress(
-                    int(round(role["percentage"]))
+                    min(
+                        100,
+                        max(0, int(round(role["percentage"]))),
+                    )
                 )
 
                 st.write(
@@ -1414,7 +1571,7 @@ elif page == "💼 Job Role Recommendations":
         )
 
     # --------------------------------------------------------
-    # EXISTING MANUAL ROLE SELECTION
+    # MANUAL ROLE SELECTION
     # --------------------------------------------------------
     if not job_titles:
 
@@ -1448,7 +1605,8 @@ elif page == "💼 Job Role Recommendations":
 
             # Safely handle missing descriptions.
             description_value = job.get(
-                "Job Description", ""
+                "Job Description",
+                "",
             )
 
             description = (
@@ -1471,14 +1629,18 @@ elif page == "💼 Job Role Recommendations":
                 if pd.isna(skills_value)
                 else [
                     item.strip()
-                    for item in str(skills_value).split(",")
+                    for item in re.split(
+                        r"[,;\n]",
+                        str(skills_value),
+                    )
                     if item.strip()
                 ]
             )
 
             # Safely handle missing certifications.
             certifications_value = job.get(
-                "Certifications", ""
+                "Certifications",
+                "",
             )
 
             certifications = (
@@ -1486,7 +1648,10 @@ elif page == "💼 Job Role Recommendations":
                 if pd.isna(certifications_value)
                 else [
                     item.strip()
-                    for item in str(certifications_value).split(",")
+                    for item in re.split(
+                        r"[,;\n]",
+                        str(certifications_value),
+                    )
                     if item.strip()
                 ]
             )
@@ -1548,6 +1713,7 @@ elif page == "💼 Job Role Recommendations":
                     )
 
                     st.caption(str(error))
+
 
 
 # SKILL GAP ANALYSIS + GUIDED LEARNING ROADMAP
@@ -2182,34 +2348,19 @@ elif page == "🧩 Skill Gap Analysis":
                     )
                     st.caption(str(error))
 
-
-
-
-
-
-
-
-
-
 # ============================================================
 # LIVE JOB VACANCIES
 # Adzuna + Jooble
-# Fixes:
-# 1. Accurate old-listing hidden counts
-# 2. Separate undated listings
-# 3. Consistent date and experience categories
 # ============================================================
-
 
 elif page == "🌐 Live Job Vacancies":
 
     import re
     import requests
     import streamlit as st
+
     from datetime import datetime, timezone, timedelta
     from urllib.parse import urlparse
-    from difflib import SequenceMatcher
-
     from jooble_api import search_jooble
 
     st.header("🌐 Live Job Vacancies")
@@ -2228,22 +2379,24 @@ elif page == "🌐 Live Job Vacancies":
 
     def clean_text(value):
         """Convert text or nested API fields into readable text."""
+
         if value is None:
             return ""
 
         if isinstance(value, dict):
             for key in (
-                "display_name", "name", "label", "value",
-                "description", "title"
+                "display_name", "name", "label",
+                "value", "description", "title",
             ):
                 if value.get(key):
                     return clean_text(value[key])
-
             return ""
 
         if isinstance(value, list):
             return ", ".join(
-                clean_text(item) for item in value if item is not None
+                clean_text(item)
+                for item in value
+                if item is not None
             )
 
         return re.sub(r"\s+", " ", str(value)).strip()
@@ -2267,8 +2420,35 @@ elif page == "🌐 Live Job Vacancies":
 
         return default
 
+    def flatten_job_text(value):
+        """Extract readable text from nested API fields."""
+
+        parts = []
+
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if str(key).lower() in {
+                    "url", "redirect_url", "link",
+                    "job_url", "id", "created", "updated",
+                }:
+                    continue
+
+                parts.append(flatten_job_text(item))
+
+        elif isinstance(value, list):
+            for item in value:
+                parts.append(flatten_job_text(item))
+
+        elif value is not None:
+            text_value = clean_text(value)
+            if text_value and not text_value.isdigit():
+                parts.append(text_value)
+
+        return " ".join(part for part in parts if part)
+
     def normalize_url(url):
         url = clean_text(url)
+
         if not url:
             return ""
 
@@ -2276,39 +2456,48 @@ elif page == "🌐 Live Job Vacancies":
             url = "https:" + url
         elif url.startswith("www."):
             url = "https://" + url
-        elif url and not url.startswith(("http://", "https://")):
+        elif not url.startswith(("http://", "https://")):
             return ""
 
         try:
             parsed = urlparse(url)
-            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+
+            if (
+                parsed.scheme not in ("http", "https")
+                or not parsed.netloc
+            ):
                 return ""
 
-            # Remove tracking query strings and fragments for deduplication.
             return (
                 parsed.scheme.lower()
                 + "://"
                 + parsed.netloc.lower()
                 + parsed.path.rstrip("/")
             )
+
         except Exception:
             return ""
 
     def parse_posted_date(value):
         """Return a timezone-aware datetime or None."""
+
         if value is None or value == "":
             return None
 
         if isinstance(value, (int, float)):
             try:
-                # Handle Unix timestamps in seconds or milliseconds.
                 if value > 10_000_000_000:
                     value = value / 1000
-                return datetime.fromtimestamp(value, tz=timezone.utc)
+
+                return datetime.fromtimestamp(
+                    value,
+                    tz=timezone.utc,
+                )
             except (ValueError, OverflowError, OSError):
                 return None
 
         text_value = clean_text(value)
+
         if not text_value:
             return None
 
@@ -2316,30 +2505,36 @@ elif page == "🌐 Live Job Vacancies":
             parsed = datetime.fromisoformat(
                 text_value.replace("Z", "+00:00")
             )
+
             if parsed.tzinfo is None:
                 parsed = parsed.replace(tzinfo=timezone.utc)
+
             return parsed
+
         except (ValueError, TypeError):
             pass
 
         formats = [
-            "%d %b %Y", "%d %B %Y",
-            "%Y-%m-%d", "%Y/%m/%d",
-            "%d-%m-%Y", "%m/%d/%Y",
+            "%d %b %Y",
+            "%d %B %Y",
+            "%Y-%m-%d",
+            "%Y/%m/%d",
+            "%d-%m-%Y",
+            "%m/%d/%Y",
         ]
 
         for date_format in formats:
             try:
                 return datetime.strptime(
-                    text_value, date_format
+                    text_value,
+                    date_format,
                 ).replace(tzinfo=timezone.utc)
             except ValueError:
                 continue
 
-        # Relative dates such as "2 days ago".
         match = re.search(
             r"(\d+)\s+(minute|hour|day|week|month|year)s?\s+ago",
-            text_value.lower()
+            text_value.lower(),
         )
 
         if match:
@@ -2368,16 +2563,45 @@ elif page == "🌐 Live Job Vacancies":
 
         return None
 
+   
     def normalize_adzuna_job(job):
-        """Convert Adzuna nested fields to plain readable strings."""
-        company = clean_text(job.get("company"))
-        location = clean_text(job.get("location"))
+        title = clean_text(job.get("title")) or "Untitled vacancy"
+        company = clean_text(job.get("company")) or "Company not provided"
+        location = clean_text(job.get("location")) or "Location not provided"
+
+        description = clean_text(
+            get_first(
+                job,
+                [
+                    "description",
+                    "full_description",
+                    "summary",
+                    "snippet",
+                    "content",
+                ],
+            )
+        )
+
+        searchable_text = " ".join(
+            part
+            for part in [
+                title,
+                company,
+                description,
+                flatten_job_text(job),
+            ]
+            if part
+        )
 
         return {
-            "title": clean_text(job.get("title")) or "Untitled vacancy",
-            "company": company or "Company not provided",
-            "location": location or "Location not provided",
-            "description": clean_text(job.get("description")),
+            "title": title,
+            "company": company,
+            "location": location,
+            "description": description,
+            "full_description": description,
+            "summary": description,
+            "skills": clean_text(job.get("skills")),
+            "searchable_text": searchable_text,
             "url": clean_text(
                 get_first(job, ["redirect_url", "url", "link"])
             ),
@@ -2390,21 +2614,53 @@ elif page == "🌐 Live Job Vacancies":
             "salary_max": job.get("salary_max"),
         }
 
+
     def normalize_jooble_job(job):
-        """Normalize results from the existing Jooble helper."""
+        title = clean_text(
+            get_first(job, ["title", "position"])
+        ) or "Untitled vacancy"
+
+        company = clean_text(
+            get_first(job, ["company", "company_name"])
+        ) or "Company not provided"
+
+        location = clean_text(
+            get_first(job, ["location", "city"])
+        ) or "Location not provided"
+
+        description = clean_text(
+            get_first(
+                job,
+                [
+                    "description",
+                    "snippet",
+                    "full_description",
+                    "summary",
+                    "content",
+                ],
+            )
+        )
+
+        searchable_text = " ".join(
+            part
+            for part in [
+                title,
+                company,
+                description,
+                flatten_job_text(job),
+            ]
+            if part
+        )
+
         return {
-            "title": clean_text(
-                get_first(job, ["title", "position"])
-            ) or "Untitled vacancy",
-            "company": clean_text(
-                get_first(job, ["company", "company_name"])
-            ) or "Company not provided",
-            "location": clean_text(
-                get_first(job, ["location", "city"])
-            ) or "Location not provided",
-            "description": clean_text(
-                get_first(job, ["description", "snippet"])
-            ),
+            "title": title,
+            "company": company,
+            "location": location,
+            "description": description,
+            "full_description": description,
+            "summary": description,
+            "skills": clean_text(job.get("skills")),
+            "searchable_text": searchable_text,
             "url": clean_text(
                 get_first(job, ["url", "link", "job_url"])
             ),
@@ -2419,296 +2675,422 @@ elif page == "🌐 Live Job Vacancies":
             "salary_max": None,
         }
 
-    # ------------------------------------------------------------
-    # 2. SKILL MATCHING
-    # Do not match single-letter "c": it creates false positives.
-    # ------------------------------------------------------------
+   
 
+    # ------------------------------------------------------------
+    # 2.SKILL MATCHING — IMPROVED
+    # Handles case differences, aliases, punctuation and variants.
+    # ------------------------------------------------------------
 
     SKILL_ALIASES = {
-        "python": [r"\bpython\b"],
-        "java": [r"\bjava\b"],
-        "sql": [r"\bsql\b"],
-
-        "c programming": [
-            r"\bc programming\b",
-            r"\bc language\b",
-            r"\bprogramming in c\b",
+        "python": [
+            "python",
+            "python programming",
+            "python developer",
+            "python development",
         ],
-
+        "java": [
+            "java",
+            "java programming",
+            "java developer",
+            "java development",
+            "core java",
+            "spring boot",
+        ],
+        "sql": [
+            "sql",
+            "mysql",
+            "postgresql",
+            "postgres",
+            "sql server",
+            "database queries",
+        ],
         "data structures": [
-            r"\bdata structures?\b",
-            r"\bdata structures? and algorithms\b",
-            r"\bdsa\b",
+            "data structures",
+            "data structure",
+            "data structures and algorithms",
+            "data structure and algorithms",
+            "dsa",
+            "algorithms",
         ],
-
-        "data analytics": [
-            r"\bdata analytics\b",
-            r"\bdata analysis\b",
-            r"\bdata analyst\b",
-            r"\bdata analytics tools\b",
-        ],
-
-        "data visualization": [
-            r"\bdata visualization\b",
-            r"\bdata visualisation\b",
-            r"\bdata visualization tools\b",
-            r"\bdata viz\b",
-        ],
-
-        "statistics": [
-            r"\bstatistics\b",
-            r"\bstatistical analysis\b",
-            r"\bdescriptive statistics\b",
-            r"\binferential statistics\b",
-        ],
-
         "cloud computing": [
-            r"\bcloud computing\b",
-            r"\bcloud services\b",
-            r"\baws\b",
-            r"\bazure\b",
-            r"\bgcp\b",
-            r"\bgoogle cloud\b",
-            r"\bamazon web services\b",
+            "cloud computing",
+            "cloud technology",
+            "cloud technologies",
+            "cloud services",
+            "cloud platform",
+            "cloud platforms",
+            "aws",
+            "amazon web services",
+            "microsoft azure",
+            "azure",
+            "google cloud",
+            "gcp",
         ],
-
-        "aws": [
-            r"\baws\b",
-            r"\bamazon web services\b",
+        "data analytics": [
+            "data analytics",
+            "data analysis",
+            "data analyst",
+            "data analytics tools",
+            "data visualization",
+            "business analytics",
+            "business intelligence",
+            "power bi",
+            "tableau",
         ],
-
-        "azure": [
-            r"\bazure\b",
-            r"\bmicrosoft azure\b",
+        "dbms": [
+            "dbms",
+            "database management system",
+            "database management systems",
+            "database management",
+            "relational database",
+            "relational databases",
         ],
-
+        "c programming": [
+            "c programming",
+            "programming in c",
+            "c language",
+            "c programming language",
+        ],
+        "c++": [
+            "c++",
+            "cpp",
+            "cplusplus",
+        ],
         "machine learning": [
-            r"\bmachine learning\b",
-            r"\bml\b",
+            "machine learning",
+            "machine-learning",
+            "ml algorithms",
+            "predictive modeling",
+            "predictive modelling",
         ],
-
+        "artificial intelligence": [
+            "artificial intelligence",
+            "ai",
+            "generative ai",
+        ],
         "deep learning": [
-            r"\bdeep learning\b",
-            r"\bdl\b",
+            "deep learning",
+            "neural networks",
+            "deep neural networks",
         ],
-
-        "r": [
-            r"\br programming\b",
-            r"\blanguage r\b",
+        "html": [
+            "html",
+            "html5",
         ],
-
-        "hadoop": [r"\bhadoop\b"],
-        "spark": [r"\bspark\b", r"\bapache spark\b"],
-
-        "data wrangling": [
-            r"\bdata wrangling\b",
-            r"\bdata cleaning\b",
-            r"\bdata preprocessing\b",
+        "css": [
+            "css",
+            "css3",
         ],
-
+        "javascript": [
+            "javascript",
+            "java script",
+            "js",
+        ],
+        "react": [
+            "react",
+            "react.js",
+            "reactjs",
+        ],
+        "node.js": [
+            "node.js",
+            "nodejs",
+            "node js",
+        ],
+        "django": [
+            "django",
+        ],
+        "flask": [
+            "flask",
+        ],
+        "fastapi": [
+            "fastapi",
+            "fast api",
+        ],
+        "streamlit": [
+            "streamlit",
+        ],
+        "pandas": [
+            "pandas",
+        ],
+        "numpy": [
+            "numpy",
+        ],
+        "scikit-learn": [
+            "scikit-learn",
+            "scikit learn",
+            "sklearn",
+        ],
+        "tensorflow": [
+            "tensorflow",
+        ],
+        "pytorch": [
+            "pytorch",
+            "torch",
+        ],
+        "git": [
+            "git",
+            "github",
+            "gitlab",
+            "version control",
+        ],
+        "docker": [
+            "docker",
+            "containerization",
+            "containers",
+        ],
+        "kubernetes": [
+            "kubernetes",
+            "k8s",
+        ],
         "rest api": [
-            r"\brest api\b",
-            r"\brestful api\b",
-            r"\brestful services\b",
+            "rest api",
+            "rest apis",
+            "restful api",
+            "restful apis",
+            "api development",
         ],
-
-        "html": [r"\bhtml5?\b"],
-        "css": [r"\bcss3?\b"],
-        "javascript": [r"\bjavascript\b"],
-        "typescript": [r"\btypescript\b"],
-        "react": [r"\breact(?:\.js)?\b"],
-        "nodejs": [r"\bnodejs\b", r"\bnode\.js\b"],
-        "django": [r"\bdjango\b"],
-        "flask": [r"\bflask\b"],
-        "spring boot": [r"\bspring boot\b"],
-
-        "c++": [r"\bc\+\+\b", r"\bcplusplus\b"],
-        "c#": [r"\bc#\b", r"\bcsharp\b"],
-
-        "golang": [
-            r"\bgolang\b",
-            r"\bgo language\b",
+        "software testing": [
+            "software testing",
+            "test automation",
+            "automated testing",
+            "unit testing",
+            "integration testing",
+            "quality assurance",
         ],
-
-        "testing": [
-            r"\bsoftware testing\b",
-            r"\btest automation\b",
-            r"\btesting\b",
-        ],
-
-        "database management": [
-            r"\bdatabase management\b",
-            r"\bdatabase design\b",
-            r"\bdbms\b",
-            r"\bmysql\b",
-            r"\bpostgresql\b",
-            r"\bsql server\b",
-        ],
-
-        "data science": [r"\bdata science\b"],
-        "power bi": [r"\bpower bi\b"],
-        "excel": [r"\bexcel\b", r"\bmicrosoft excel\b"],
-
         "communication": [
-            r"\bcommunication\b",
-            r"\bcommunication skills\b",
+            "communication skills",
+            "verbal communication",
+            "written communication",
+            "interpersonal skills",
         ],
-
-        "git": [r"\bgit\b", r"\bgithub\b"],
-        "docker": [r"\bdocker\b"],
-        "kubernetes": [r"\bkubernetes\b"],
-
-        "cybersecurity": [
-            r"\bcybersecurity\b",
-            r"\binformation security\b",
+        "agile scrum": [
+            "agile",
+            "scrum",
+            "agile scrum",
         ],
-
-        "system design": [r"\bsystem design\b"],
-        "ai architecture": [r"\bai architecture\b"],
-
-        "model deployment": [
-            r"\bmodel deployment\b",
-            r"\bml deployment\b",
-        ],
-
-        "scalability": [r"\bscalability\b"],
     }
 
+
+    def normalize_skill_text(value):
+        """Normalize text without losing important programming symbols."""
+        import re
+        import html
+
+        text = html.unescape(str(value or "")).lower()
+
+        replacements = {
+            "node.js": "nodejs",
+            "node js": "nodejs",
+            "react.js": "react",
+            "c++": "cplusplus",
+            "c#": "csharp",
+            "scikit-learn": "scikitlearn",
+            "scikit learn": "scikitlearn",
+            "restful api": "rest api",
+        }
+
+        for old, new in replacements.items():
+            text = text.replace(old, new)
+
+        # Convert punctuation into spaces, retaining word boundaries.
+        text = re.sub(r"[^a-z0-9+#.]+" , " ", text)
+        return re.sub(r"\s+", " ", text).strip()
+
+
+    def skill_mentioned(text, variant):
+        """Check for a whole skill phrase, avoiding partial-word matches."""
+        import re
+
+        normalized_text = normalize_skill_text(text)
+        normalized_variant = normalize_skill_text(variant)
+
+        if not normalized_text or not normalized_variant:
+            return False
+
+        # Special handling for symbols that normalization may alter.
+        if normalized_variant == "c":
+            return bool(
+                re.search(
+                    r"(?<![a-z0-9])c(?![a-z0-9+#])",
+                    normalized_text,
+                )
+            )
+
+        if normalized_variant == "cplusplus":
+            return bool(
+                re.search(r"(?<![a-z0-9])cplusplus(?![a-z0-9])", normalized_text)
+                or re.search(r"(?<![a-z0-9])cpp(?![a-z0-9])", normalized_text)
+            )
+
+        pattern = r"(?<![a-z0-9])" + re.escape(normalized_variant) + r"(?![a-z0-9])"
+        return bool(re.search(pattern, normalized_text))
+
+
+    def get_skill_variants(skill):
+        """Return the saved skill and its recognized aliases."""
+        normalized_skill = normalize_skill_text(skill)
+
+        # Match aliases by their canonical skill name.
+        for canonical, aliases in SKILL_ALIASES.items():
+            if normalized_skill == normalize_skill_text(canonical):
+                return list(dict.fromkeys([canonical] + aliases))
+
+            if any(
+                normalized_skill == normalize_skill_text(alias)
+                for alias in aliases
+            ):
+                return list(dict.fromkeys([canonical] + aliases))
+
+        # Unknown skills still receive exact phrase matching.
+        return [str(skill).strip()]
+
+
     def find_skill_matches(text, skills):
-        text = normalized_text(text)
-        matched = []
+        """Return saved profile skills actually found in job text."""
+        matches = []
+
+        if not text or not skills:
+            return matches
 
         for skill in skills:
-            skill_name = normalized_text(skill)
+            skill = str(skill).strip()
 
-            if not skill_name:
+            if not skill:
                 continue
 
-            patterns = SKILL_ALIASES.get(skill_name)
+            variants = get_skill_variants(skill)
 
-            if patterns is None:
-                # Use whole-word matching for unknown skills.
-                patterns = [
-                    r"(?<!\w)" + re.escape(skill_name) + r"(?!\w)"
-                ]
+            if any(skill_mentioned(text, variant) for variant in variants):
+                matches.append(skill)
 
-            if any(re.search(pattern, text) for pattern in patterns):
-                matched.append(skill)
+        # Preserve order while removing duplicate skill names.
+        return list(dict.fromkeys(matches))
 
-        return matched
 
     def detected_technologies(text):
-        normalized = normalized_text(text)
-        found = []
+        """Detect recognized technical skills mentioned in a listing."""
+        detected = []
 
-        for skill_name, patterns in SKILL_ALIASES.items():
-            if any(
-                re.search(pattern, normalized)
-                for pattern in patterns
-            ):
-                found.append(skill_name)
+        if not text:
+            return detected
 
-        return found
+        for canonical, aliases in SKILL_ALIASES.items():
+            variants = [canonical] + aliases
+
+            if any(skill_mentioned(text, variant) for variant in variants):
+                detected.append(canonical)
+
+        return list(dict.fromkeys(detected))
 
 
     # ------------------------------------------------------------
     # 3. EXPERIENCE CLASSIFICATION
+    # IMPORTANT: This function is inside the page branch.
     # ------------------------------------------------------------
 
     def classify_experience(text):
-        text = normalized_text(text)
+        text = str(text or "").lower()
+        text = text.replace("–", "-").replace("—", "-")
 
-        fresher_patterns = [
-            r"\bfresher\b",
-            r"\bfreshers\b",
-            r"\bentry.level\b",
-            r"\bgraduate trainee\b",
-            r"\brecent graduate\b",
-            r"\bno experience required\b",
-            r"\b0\s*(?:to|-)\s*1\s*years?\b",
-            r"\b0\s*years?\s+of\s+experience\b",
-        ]
-
-        if any(re.search(p, text) for p in fresher_patterns):
-            return {
-                "category": "Fresher-friendly",
-                "requirement": "Fresher or entry-level wording found",
-                "min_years": 0,
-            }
-
-        senior_patterns = [
-            r"\bsenior software engineer\b",
-            r"\bstaff engineer\b",
-            r"\bprincipal engineer\b",
-            r"\bengineering manager\b",
-            r"\bsoftware development manager\b",
-            r"\bteam lead\b",
-            r"\btechnical lead\b",
-            r"\btech lead\b",
-            r"\barchitect\b",
-            r"\b\d+\s*\+\s*years?\b",
-        ]
-
-        if any(re.search(p, text) for p in senior_patterns):
-            # A specific minimum is still extracted below if available.
-            category = "Review"
-        else:
-            category = "Unknown"
-
-        range_match = re.search(
-            r"\b(\d+(?:\.\d+)?)\s*(?:-|to)\s*"
-            r"(\d+(?:\.\d+)?)\s*\+?\s*years?\b",
-            text
-        )
-
-        if range_match:
-            minimum = float(range_match.group(1))
-            maximum = float(range_match.group(2))
-            return {
-                "category": "Fresher-friendly" if minimum <= 1 else "Review",
-                "requirement": (
-                    f"Requires approximately {minimum:g}–{maximum:g} years"
-                ),
-                "min_years": minimum,
-            }
-
-        plus_match = re.search(
-            r"\b(\d+(?:\.\d+)?)\s*\+\s*years?\b", text
-        )
-        if plus_match:
-            minimum = float(plus_match.group(1))
-            return {
-                "category": "Fresher-friendly" if minimum <= 1 else "Review",
-                "requirement": f"Requires {minimum:g}+ years",
-                "min_years": minimum,
-            }
-
-        single_match = re.search(
-            r"\b(?:minimum|min\.?|at least|over|more than)\s*"
-            r"(\d+(?:\.\d+)?)\s*years?\b",
-            text
-        )
-        if single_match:
-            minimum = float(single_match.group(1))
-            return {
-                "category": "Fresher-friendly" if minimum <= 1 else "Review",
-                "requirement": f"Requires at least {minimum:g} years",
-                "min_years": minimum,
-            }
-
-        if category == "Review":
-            return {
-                "category": "Review",
-                "requirement": "Possible senior-level role; verify requirements",
-                "min_years": None,
-            }
-
-        return {
-            "category": "Unknown",
-            "requirement": "Experience requirement not verified",
-            "min_years": None,
+        result = {
+            "experience_category": "Unknown",
+            "minimum_experience": None,
+            "experience_display": "Not specified",
+            "experience_note": "No clear experience requirement found.",
         }
+
+        # Explicit experience ranges, such as 1-3 years.
+        range_patterns = [
+            r"\b(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*\+?\s*years?\b",
+            r"\b(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*\+?\s*yrs?\b",
+        ]
+
+        for pattern in range_patterns:
+            match = re.search(pattern, text)
+
+            if match:
+                minimum = float(match.group(1))
+                maximum = float(match.group(2))
+
+                if maximum >= minimum:
+                    result["experience_category"] = "Specified"
+                    result["minimum_experience"] = minimum
+                    result["experience_display"] = (
+                        f"{minimum:g}-{maximum:g} years"
+                    )
+                    result["experience_note"] = (
+                        "Experience range detected in the listing."
+                    )
+                    return result
+
+        # Explicit minimum experience, such as minimum 2 years.
+        minimum_patterns = [
+            r"\bminimum\s+(?:of\s+)?(\d+(?:\.\d+)?)\s*\+?\s*years?\b",
+            r"\bat\s+least\s+(\d+(?:\.\d+)?)\s*\+?\s*years?\b",
+            r"\b(\d+(?:\.\d+)?)\s*\+?\s*years?\s+(?:of\s+)?(?:relevant\s+)?experience\b",
+            r"\bexperience\s+(?:of\s+)?(\d+(?:\.\d+)?)\s*\+?\s*years?\b",
+            r"\b(\d+(?:\.\d+)?)\s*\+?\s*yrs?\s+(?:of\s+)?experience\b",
+        ]
+
+        for pattern in minimum_patterns:
+            match = re.search(pattern, text)
+
+            if match:
+                years = float(match.group(1))
+                result["experience_category"] = "Specified"
+                result["minimum_experience"] = years
+
+                if "+" in match.group(0):
+                    result["experience_display"] = f"{years:g}+ years"
+                else:
+                    result["experience_display"] = (
+                        f"Minimum {years:g} years"
+                    )
+
+                result["experience_note"] = (
+                    "Experience requirement detected in the listing."
+                )
+                return result
+
+        # Fresher and entry-level wording.
+        fresher_patterns = [
+            r"\bfreshers?\b",
+            r"\bno experience required\b",
+            r"\bentry[- ]level\b",
+            r"\bzero years? of experience\b",
+        ]
+
+        if any(re.search(pattern, text) for pattern in fresher_patterns):
+            result["experience_category"] = "Fresher"
+            result["minimum_experience"] = 0
+            result["experience_display"] = "Fresher / Entry-level"
+            result["experience_note"] = (
+                "Fresher or entry-level wording detected."
+            )
+            return result
+
+        # Seniority wording does not establish an exact number of years.
+        seniority_patterns = [
+            r"\bsenior\b",
+            r"\blead\b",
+            r"\bmanager\b",
+            r"\bprincipal\b",
+            r"\barchitect\b",
+            r"\bdirector\b",
+            r"\bstaff engineer\b",
+        ]
+
+        if any(re.search(pattern, text) for pattern in seniority_patterns):
+            result["experience_category"] = "Review"
+            result["experience_display"] = (
+                "Years not stated; seniority wording detected"
+            )
+            result["experience_note"] = (
+                "Check the original listing for required experience."
+            )
+
+        return result
 
     # ------------------------------------------------------------
     # 4. LOAD PROFILE SKILLS
@@ -2725,11 +3107,10 @@ elif page == "🌐 Live Job Vacancies":
     saved_skills = get_first(
         profile,
         ["skills", "technical_skills", "student_skills"],
-        []
+        [],
     )
 
     if isinstance(saved_skills, str):
-        # Support comma-separated skills from the profile.
         saved_skills = [
             item.strip()
             for item in re.split(r"[,;\n]", saved_skills)
@@ -2738,29 +3119,45 @@ elif page == "🌐 Live Job Vacancies":
     elif not isinstance(saved_skills, list):
         saved_skills = []
 
-    saved_skills = list(dict.fromkeys(
-        clean_text(skill)
-        for skill in saved_skills
-        if clean_text(skill)
-    ))
+    saved_skills = list(
+        dict.fromkeys(
+            clean_text(skill)
+            for skill in saved_skills
+            if clean_text(skill)
+        )
+    )
 
     experience_value = get_first(
         profile,
-        ["experience_years", "work_experience", "experience"],
-        0
+        [
+            "work_experience_years",
+            "experience_years",
+            "work_experience",
+            "experience",
+        ],
+        0,
     )
 
     try:
-        saved_experience = float(
-            re.search(r"\d+(?:\.\d+)?", clean_text(experience_value)).group()
+        experience_match = re.search(
+            r"\d+(?:\.\d+)?",
+            clean_text(experience_value),
+        )
+        saved_experience = (
+            float(experience_match.group())
+            if experience_match
+            else 0.0
         )
     except (AttributeError, ValueError, TypeError):
         saved_experience = 0.0
 
-    st.write("**Your saved skills:**", ", ".join(saved_skills) or "No skills saved")
+    st.write(
+        "**Your saved skills:**",
+        ", ".join(saved_skills) or "No skills saved",
+    )
     st.write(
         "**Full-time work experience saved in your profile:**",
-        f"{saved_experience:g} years"
+        f"{saved_experience:g} years",
     )
 
     # ------------------------------------------------------------
@@ -2770,26 +3167,28 @@ elif page == "🌐 Live Job Vacancies":
     with st.form("live_job_search_form"):
         query = st.text_input(
             "Job title or keywords",
-            value="software developer"
+            value="software developer",
         )
-        location = st.text_input("Location", value="Bengaluru")
+        location = st.text_input(
+            "Location",
+            value="Bengaluru",
+        )
         max_results = st.selectbox(
             "Maximum listings to retrieve per provider",
             options=[5, 10, 20],
-            index=0
+            index=0,
         )
         fresher_priority = st.checkbox(
             "Prioritize fresher and entry-level jobs",
-            value=True
+            value=True,
         )
         include_old = st.checkbox(
             "Show listings older than 90 days in a separate section",
-            value=False
+            value=False,
         )
-
         search_clicked = st.form_submit_button(
             "Search Jobs",
-            type="primary"
+            type="primary",
         )
 
     # ------------------------------------------------------------
@@ -2805,7 +3204,7 @@ elif page == "🌐 Live Job Vacancies":
             jooble_total = 0
             errors = []
 
-            # Adzuna
+            # ADZUNA
             app_id = st.secrets.get("ADZUNA_APP_ID", "")
             app_key = st.secrets.get("ADZUNA_APP_KEY", "")
 
@@ -2837,25 +3236,29 @@ elif page == "🌐 Live Job Vacancies":
                     "Adzuna credentials are missing from Streamlit Secrets."
                 )
 
-            # Jooble
+            # JOOBLE
             try:
                 jooble_response = search_jooble(
-                    query.strip(), location.strip(), max_results
+                    query.strip(),
+                    location.strip(),
+                    max_results,
                 )
 
                 if isinstance(jooble_response, dict):
                     jooble_total = jooble_response.get(
                         "totalCount",
                         jooble_response.get(
-                            "total", jooble_response.get("count", 0)
-                        )
+                            "total",
+                            jooble_response.get("count", 0),
+                        ),
                     )
 
                     jooble_jobs = jooble_response.get(
                         "jobs",
                         jooble_response.get(
-                            "data", jooble_response.get("results", [])
-                        )
+                            "data",
+                            jooble_response.get("results", []),
+                        ),
                     )
 
                     if not isinstance(jooble_jobs, list):
@@ -2873,7 +3276,7 @@ elif page == "🌐 Live Job Vacancies":
             except Exception as exc:
                 errors.append(f"Jooble: {exc}")
 
-            # Deduplicate across providers.
+            # DEDUPLICATE ACROSS PROVIDERS
             unique_jobs = []
             seen_urls = set()
             seen_fingerprints = set()
@@ -2881,14 +3284,10 @@ elif page == "🌐 Live Job Vacancies":
             for job in all_jobs:
                 job["url"] = normalize_url(job.get("url", ""))
 
-                title_key = normalized_text(job.get("title", ""))
-                company_key = normalized_text(job.get("company", ""))
-                location_key = normalized_text(job.get("location", ""))
-
                 fingerprint = (
-                    title_key,
-                    company_key,
-                    location_key,
+                    normalized_text(job.get("title", "")),
+                    normalized_text(job.get("company", "")),
+                    normalized_text(job.get("location", "")),
                 )
 
                 if job["url"] and job["url"] in seen_urls:
@@ -2923,7 +3322,6 @@ elif page == "🌐 Live Job Vacancies":
         jobs = st.session_state["live_job_results"]
         info = st.session_state.get("live_job_search_info", {})
 
-        # Use the settings from the latest search.
         fresher_priority = info.get("fresher_priority", True)
         include_old = info.get("include_old", False)
 
@@ -2938,13 +3336,14 @@ elif page == "🌐 Live Job Vacancies":
 
         st.write("### Provider totals")
         col1, col2, col3 = st.columns(3)
+
         col1.metric(
             "Adzuna reported total",
-            f"{info.get('adzuna_total', 0):,}"
+            f"{info.get('adzuna_total', 0):,}",
         )
         col2.metric(
             "Jooble reported total",
-            f"{info.get('jooble_total', 0):,}"
+            f"{info.get('jooble_total', 0):,}",
         )
         col3.metric("Unique listings retrieved", len(jobs))
 
@@ -2954,7 +3353,7 @@ elif page == "🌐 Live Job Vacancies":
         old_jobs = []
         experience_filtered = []
 
-        # Classify date and experience independently.
+        # CLASSIFY DATE, SKILLS AND EXPERIENCE
         for job in jobs:
             posted = parse_posted_date(job.get("posted"))
             job["parsed_posted"] = posted
@@ -2979,53 +3378,90 @@ elif page == "🌐 Live Job Vacancies":
                     job["date_label"] = posted.strftime("%d %b %Y")
                     recent_jobs.append(job)
 
-            text_for_analysis = (
-                clean_text(job.get("title", ""))
-                + " "
-                + clean_text(job.get("description", ""))
+            text_for_analysis = " ".join(
+                [
+                    clean_text(job.get("title", "")),
+                    clean_text(job.get("description", "")),
+                    clean_text(job.get("searchable_text", "")),
+                    clean_text(job.get("job_type", "")),
+                    clean_text(job.get("company", "")),
+                ]
             )
+            text_for_analysis = re.sub(
+                r"\s+", " ", text_for_analysis
+            ).strip()
 
             exp = classify_experience(text_for_analysis)
-            job["experience_category"] = exp["category"]
-            job["experience_requirement"] = exp["requirement"]
-            job["minimum_experience"] = exp["min_years"]
 
-            job["matching_skills"] = find_skill_matches(
-                text_for_analysis, saved_skills
+            job["experience_category"] = exp["experience_category"]
+            job["experience_requirement"] = exp["experience_display"]
+            job["minimum_experience"] = exp["minimum_experience"]
+            job["experience_note"] = exp["experience_note"]
+
+            
+            
+            # Match saved profile skills against all available job text.
+            text_for_analysis = " ".join(
+                str(part)
+                for part in [
+                    job.get("title", ""),
+                    job.get("description", ""),
+                    job.get("full_description", ""),
+                    job.get("summary", ""),
+                    job.get("skills", ""),
+                    job.get("category", ""),
+                    job.get("company", ""),
+                    job.get("searchable_text", ""),
+                ]
+                if part
             )
 
+            job["matching_skills"] = find_skill_matches(
+                text_for_analysis,
+                saved_skills,
+            )
+
+            matched_skills_normalized = {
+                normalize_skill_text(skill)
+                for skill in job["matching_skills"]
+            }
+
             job["missing_skills"] = [
-                skill for skill in saved_skills
-                if skill not in job["matching_skills"]
+                skill
+                for skill in saved_skills
+                if normalize_skill_text(skill)
+                not in matched_skills_normalized
             ]
 
-            job["technologies"] = detected_technologies(text_for_analysis)
+            job["technologies"] = detected_technologies(
+                text_for_analysis
+            )
 
-            if saved_skills:
-                job["skill_overlap"] = round(
+            job["skill_overlap"] = (
+                round(
                     100 * len(job["matching_skills"]) / len(saved_skills)
                 )
-            else:
-                job["skill_overlap"] = 0
+                if saved_skills
+                else 0
+            )
 
-            # Experience filtering does not alter date classification.
+
+            # Exclude only explicitly stated requirements exceeding one year.
             is_excluded = False
+            minimum_experience = job.get("minimum_experience")
 
-            if fresher_priority:
-                if job["experience_category"] == "Review":
-                    is_excluded = True
-                elif (
-                    job["minimum_experience"] is not None
-                    and job["minimum_experience"] > 1
-                ):
-                    is_excluded = True
+            if (
+                fresher_priority
+                and minimum_experience is not None
+                and minimum_experience > 1
+            ):
+                is_excluded = True
 
             job["experience_excluded"] = is_excluded
 
             if is_excluded:
                 experience_filtered.append(job)
 
-        # Count eligible listings by date group.
         def eligible(items):
             return [
                 job for job in items
@@ -3035,60 +3471,47 @@ elif page == "🌐 Live Job Vacancies":
         eligible_recent = eligible(recent_jobs)
         eligible_undated = eligible(undated_jobs)
         eligible_old = eligible(old_jobs)
-
         visible_old = eligible_old if include_old else []
 
         displayed_jobs = (
-            eligible_recent
-            + eligible_undated
-            + visible_old
+            eligible_recent + eligible_undated + visible_old
         )
 
+        # RESULT SUMMARY
         st.subheader("Result Summary")
-
         m1, m2, m3 = st.columns(3)
+
         m1.metric("Recent listings", len(recent_jobs))
         m2.metric("Undated listings", len(undated_jobs))
         m3.metric("Displayed listings", len(displayed_jobs))
 
         m4, m5, m6 = st.columns(3)
+
         m4.metric("Old listings found", len(old_jobs))
-        m5.metric("Experience-filtered listings", len(experience_filtered))
+        m5.metric(
+            "Experience-filtered listings",
+            len(experience_filtered),
+        )
         m6.metric(
             "Old listings hidden",
-            len(eligible_old) if not include_old else 0
+            len(eligible_old) if not include_old else 0,
         )
 
         st.caption(
-            "Date counts classify every unique listing independently of "
-            "experience filtering. Experience-filtered listings may overlap "
-            "with recent, undated, or old date groups."
+            "Date counts classify every unique listing independently "
+            "of experience filtering. Experience-filtered listings may "
+            "overlap with recent, undated, or old date groups."
         )
-
-        old_experience_excluded = sum(
-            1 for job in old_jobs if job.get("experience_excluded")
-        )
-
-        if old_experience_excluded:
-            st.info(
-                f"{old_experience_excluded} old listing(s) are also excluded "
-                "by the experience filter. They are counted in the "
-                "experience-filtered group, not the old-listings-hidden count."
-            )
 
         if fresher_priority:
             st.info(
-                f"Fresher prioritization is on. "
-                f"{len(experience_filtered)} listing(s) are excluded from "
-                "the main results because their experience classification "
-                "suggests they may not suit entry-level applicants."
+                "Fresher prioritization is ON. "
+                f"{len(experience_filtered)} job(s) with an explicitly "
+                "detected minimum experience exceeding one year were "
+                "excluded. Unknown requirements remain visible."
             )
 
-
-        # --------------------------------------------------------
-        # 8. JOB CARD DISPLAY
-        # --------------------------------------------------------
-
+        # JOB CARD DISPLAY
         st.subheader("Available Job Listings")
 
         if not displayed_jobs:
@@ -3097,19 +3520,14 @@ elif page == "🌐 Live Job Vacancies":
                 "Try disabling fresher prioritization, including older "
                 "listings, or searching for another job title or location."
             )
-
         else:
             st.write(
-                f"Displaying **{len(displayed_jobs)}** eligible job listing(s)."
+                f"Displaying **{len(displayed_jobs)}** "
+                "eligible job listing(s)."
             )
 
             for index, job in enumerate(displayed_jobs, start=1):
-
-                title = (
-                    clean_text(job.get("title", ""))
-                    or "Job title not provided"
-                )
-
+                title = clean_text(job.get("title", "")) or "Job title not provided"
                 company_value = job.get("company", "")
                 if isinstance(company_value, dict):
                     company_value = (
@@ -3117,11 +3535,7 @@ elif page == "🌐 Live Job Vacancies":
                         or company_value.get("name")
                         or ""
                     )
-
-                company = (
-                    clean_text(company_value)
-                    or "Company not specified"
-                )
+                company = clean_text(company_value) or "Company not specified"
 
                 location_value = job.get("location", "")
                 if isinstance(location_value, dict):
@@ -3130,16 +3544,11 @@ elif page == "🌐 Live Job Vacancies":
                         or location_value.get("name")
                         or ""
                     )
-
-                location = (
-                    clean_text(location_value)
-                    or "Location not specified"
+                location_text = (
+                    clean_text(location_value) or "Location not specified"
                 )
 
-                description = clean_text(
-                    job.get("description", "")
-                )
-
+                description = clean_text(job.get("description", ""))
                 job_url = (
                     job.get("url")
                     or job.get("redirect_url")
@@ -3147,25 +3556,16 @@ elif page == "🌐 Live Job Vacancies":
                     or job.get("job_url")
                     or ""
                 )
-
                 source = (
                     clean_text(job.get("source", ""))
                     or "Job provider not specified"
                 )
-
-                date_label = (
-                    job.get("date_label")
-                    or "Date not verified"
+                date_label = job.get("date_label", "Date not verified")
+                experience_category = job.get(
+                    "experience_category", "Not classified"
                 )
-
-                experience_category = (
-                    job.get("experience_category")
-                    or "Not classified"
-                )
-
-                experience_requirement = (
-                    job.get("experience_requirement")
-                    or "Check the original job listing"
+                experience_requirement = job.get(
+                    "experience_requirement", "Not specified"
                 )
 
                 matching_skills = job.get("matching_skills", [])
@@ -3174,43 +3574,29 @@ elif page == "🌐 Live Job Vacancies":
                 skill_overlap = job.get("skill_overlap", 0)
 
                 with st.container(border=True):
-
                     st.markdown(f"### {index}. {title}")
-
                     st.write(f"**Company:** {company}")
-                    st.write(f"**Location:** {location}")
+                    st.write(f"**Location:** {location_text}")
 
                     col1, col2, col3 = st.columns(3)
-
-                    col1.metric(
-                        "Skill overlap",
-                        f"{skill_overlap}%"
-                    )
-
-                    col2.metric(
-                        "Experience category",
-                        experience_category
-                    )
-
-                    col3.metric(
-                        "Posting date",
-                        date_label
-                    )
+                    col1.metric("Skill overlap", f"{skill_overlap}%")
+                    col2.metric("Experience category", experience_category)
+                    col3.metric("Posting date", date_label)
 
                     st.write(
-                        f"**Experience requirement:** "
+                        "**Experience requirement:** "
                         f"{experience_requirement}"
                     )
 
-                    if matching_skills:
-                        st.write(
-                            "**Matching skills:** "
-                            + ", ".join(map(str, matching_skills))
-                        )
-                    else:
-                        st.write(
-                            "**Matching skills:** No matches identified"
-                        )
+                    experience_note = job.get("experience_note", "")
+                    if experience_note:
+                        st.caption(experience_note)
+
+                    st.write(
+                        "**Matching skills:** "
+                        + (", ".join(map(str, matching_skills))
+                           if matching_skills else "No matches identified")
+                    )
 
                     if missing_skills:
                         st.write(
@@ -3229,20 +3615,19 @@ elif page == "🌐 Live Job Vacancies":
                             st.write(description)
 
                     st.caption(
-                        f"Source: {source} | "
-                        f"Listing date: {date_label}"
+                        f"Source: {source} | Listing date: {date_label}"
                     )
 
                     if job_url:
                         st.link_button(
                             "View Original Job / Apply",
                             str(job_url),
-                            use_container_width=True
+                            use_container_width=True,
                         )
                     else:
                         st.caption(
-                            "An application link was not provided by "
-                            "the job provider."
+                            "An application link was not provided "
+                            "by the job provider."
                         )
 
 
@@ -3253,12 +3638,18 @@ elif page == "🌐 Live Job Vacancies":
 elif page == "☁️ Cloud Storage":
 
     st.header("☁️ Cloud Storage")
-    st.write("View your saved profile and prediction/analysis history.")
-
-    tab_profile, tab_history = st.tabs(
-        ["👤 Saved Profile", "📚 Prediction & Analysis History"]
+    st.write(
+        "View your saved profile and prediction/analysis history."
     )
 
+    tab_profile, tab_history = st.tabs(
+        [
+            "👤 Saved Profile",
+            "📚 Prediction & Analysis History",
+        ]
+    )
+
+    # SAVED PROFILE
     with tab_profile:
         try:
             profile = get_student_profile()
@@ -3266,31 +3657,35 @@ elif page == "☁️ Cloud Storage":
             if profile:
                 st.write("**Full name:**", profile.get("full_name", ""))
                 st.write("**Course:**", profile.get("course", ""))
-                st.write("**Graduation year:**", profile.get("graduation_year", ""))
+                st.write(
+                    "**Graduation year:**",
+                    profile.get("graduation_year", ""),
+                )
                 st.write("**Skills:**", profile.get("skills", ""))
                 st.write(
-                    f"**Experience level:** "
-                    f"{profile.get('experience_level') or 'Not specified'}"
+                    "**Experience level:**",
+                    profile.get("experience_level") or "Not specified",
                 )
                 st.write(
-                    f"**Work experience:** "
+                    "**Work experience:** "
                     f"{profile.get('work_experience_years', 0)} years"
                 )
                 st.write(
-                         f"**Internship experience:** "
-                          f"{profile.get('internship_experience_months', 0)} months"
-                        )
-
+                    "**Internship experience:** "
+                    f"{profile.get('internship_experience_months', 0)} months"
+                )
                 st.write(
-                        f"**Project experience:** "
-                         f"{profile.get('project_experience') or 'Not specified'}"
-                        )
+                    "**Project experience:** "
+                    f"{profile.get('project_experience') or 'Not specified'}"
+                )
             else:
                 st.info("No profile saved yet.")
+
         except Exception as error:
             st.error("Could not load your saved profile.")
             st.caption(str(error))
 
+    # PREDICTION AND ANALYSIS HISTORY
     with tab_history:
         if st.button("🔄 Refresh Cloud History"):
             st.rerun()
@@ -3302,15 +3697,18 @@ elif page == "☁️ Cloud Storage":
             if not history:
                 st.info("No saved predictions or analyses yet.")
 
-            for index, record in enumerate(history):
+            for record in history:
                 action = str(record.get("action", "Saved record"))
                 result = str(record.get("prediction", ""))
                 created_at = str(record.get("created_at", ""))
 
                 with st.expander(
-                    f"{action.replace('_', ' ').title()} — {result} — {created_at}"
+                    f"{action.replace('_', ' ').title()} "
+                    f"— {result} — {created_at}"
                 ):
-                    render_saved_details(record.get("input_data", {}))
+                    render_saved_details(
+                        record.get("input_data", {})
+                    )
 
         except Exception as error:
             st.error("Could not load cloud history.")
